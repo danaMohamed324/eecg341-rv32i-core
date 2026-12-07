@@ -66,11 +66,12 @@ module tb_core;
     if (!rst_n) begin
       // Held in reset: no trace logging
     end else if (dut.memwb_valid_q) begin
-      instr_count <= instr_count + 1;
+      if (!dut.memwb_ctrl_q.is_ebreak)
+        instr_count <= instr_count + 1;
       if (dut.memwb_ctrl_q.is_ebreak) begin
         $fclose(trace_fd);
         $display("tb_core: EBREAK retired at PC=0x%08h after %0d cycles and %0d instructions (%s)",
-                 retire_pc, cycle_count , instr_count + 1 , program_hex);
+                 retire_pc, cycle_count , instr_count , program_hex);
         $finish;
       end else if (dut.memwb_ctrl_q.reg_write && (dut.memwb_rd_addr_q != 5'd0)) begin
         $fdisplay(trace_fd, "%08h R %0d %08h",
