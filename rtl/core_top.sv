@@ -13,6 +13,11 @@ module core_top import rv32i_pkg::*; (
   // ================= IF =================
   logic [31:0] if_pc, if_instr;
   logic        stall_if, stall_id, bubble_ex;
+
+  // Phase 2: jump_taken_ex is asserted by EX for JAL/JALR AND for taken
+  // branches (static not-taken prediction => taken branch = misprediction).
+  // It redirects the PC to jump_target_ex and flushes IF/ID and ID/EX
+  // (2-cycle penalty). The flush has priority over the load-use stall.
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
 
@@ -36,6 +41,7 @@ module core_top import rv32i_pkg::*; (
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013; // NOP
     end else if (jump_taken_ex) begin
+      // Flush wrong-path instruction (jump or taken branch)
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013;
@@ -88,6 +94,7 @@ module core_top import rv32i_pkg::*; (
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
     end else if (jump_taken_ex || bubble_ex) begin
+      // Flush (taken jump/branch) or load-use bubble
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
       idex_pc_q       <= 32'd0;
