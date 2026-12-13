@@ -5,7 +5,11 @@
 // references into the MEM/WB registers (memwb_*_q). Do not
 // rename those signals without updating tb/tb_core.sv.
 // ============================================================
-module core_top import rv32i_pkg::*; (
+module core_top import rv32i_pkg::*; #(
+    // Handler PC for precise exceptions. Must match the value passed to
+    // sw/golden_model.py via --trap-vector (Makefile: TRAP_VECTOR=0x100).
+    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100
+) (
     input logic clk,
     input logic rst_n
 );
@@ -18,8 +22,10 @@ module core_top import rv32i_pkg::*; (
   // branches (static not-taken prediction => taken branch = misprediction).
   // It redirects the PC to jump_target_ex and flushes IF/ID and ID/EX
   // (2-cycle penalty). The flush has priority over the load-use stall.
-  logic        jump_taken_ex;
+  logic        jump_taken_ex;      // FINAL redirect (jump/branch/trap) -> IF + flushes
   logic [31:0] jump_target_ex;
+  logic        ex_jump_taken;      // raw jump/branch result from ex_stage
+  logic [31:0] ex_jump_target;
 
   if_stage if_stage_inst (
       .clk           (clk),
@@ -138,9 +144,36 @@ module core_top import rv32i_pkg::*; (
       .fwd_memwb_data(memwb_wb_data_q),
       .alu_result    (ex_alu_result),
       .store_data    (ex_store_data),
-      .jump_target   (jump_target_ex),
-      .jump_taken    (jump_taken_ex)
+      .jump_target   (ex_jump_target),
+      .jump_taken    (ex_jump_taken)
   );
+
+  // ================= Precise exceptions (detected in EX) =================
+  // Older instructions (in MEM/WB) finish normally; the faulting instruction
+  // is turned into a bubble before EX/MEM (no reg write, no store); younger
+  // instructions (IF/ID, ID/EX) are flushed through jump_taken_ex.
+  logic ex_mem_misaligned, ex_trap, ex_target_misaligned;
+
+  always_comb begin
+    unique case (idex_ctrl_q.mem_size)
+      2'b01:   ex_mem_misaligned =  ex_alu_result[0];
+      2'b10:   ex_mem_misaligned = |ex_alu_result[1:0];
+      default: ex_mem_misaligned = 1'b0;
+    endcase
+    ex_mem_misaligned = ex_mem_misaligned &&
+                        (idex_ctrl_q.mem_read || idex_ctrl_q.mem_write);
+  end
+
+  // ECALL, illegal instruction, misaligned load/store -> faulting instr is squashed
+  assign ex_trap = idex_valid_q &&
+                   (idex_ctrl_q.is_ecall || idex_ctrl_q.illegal || ex_mem_misaligned);
+
+  // Taken jump/branch to a non-4-byte-aligned target: the jump itself retires
+  // (link register written), the exception is raised on the fetch of the target.
+  assign ex_target_misaligned = idex_valid_q && ex_jump_taken && (ex_jump_target[1:0] != 2'b00);
+
+  assign jump_taken_ex  = ex_trap || (idex_valid_q && ex_jump_taken);
+  assign jump_target_ex = (ex_trap || ex_target_misaligned) ? TRAP_VECTOR : ex_jump_target;
 
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
@@ -149,6 +182,13 @@ module core_top import rv32i_pkg::*; (
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      exmem_valid_q      <= 1'b0;
+      exmem_ctrl_q       <= '0;
+      exmem_alu_result_q <= 32'd0;
+      exmem_store_data_q <= 32'd0;
+      exmem_pc4_q        <= 32'd0;
+      exmem_rd_addr_q    <= 5'd0;
+    end else if (ex_trap) begin
       exmem_valid_q      <= 1'b0;
       exmem_ctrl_q       <= '0;
       exmem_alu_result_q <= 32'd0;
