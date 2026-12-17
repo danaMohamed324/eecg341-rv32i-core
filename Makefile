@@ -37,7 +37,19 @@ VFLAGS = --binary --timing --trace --assert -Wall \
          --top-module $(TOP_MODULE) \
          --Mdir $(BUILD_DIR)
 
-.PHONY: all build test assemble clean
+.PHONY: all build test assemble clean test_cache test_tlb test_phase3
+
+# ---------------- Phase 3 unit tests (cache / TLB alone) ----------------
+UNIT_FLAGS = --binary --timing --assert -Wall --timescale 1ns/1ps \
+             -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM
+
+test_cache:
+	$(VERILATOR) $(UNIT_FLAGS) --top-module tb_cache --Mdir obj_dir_cache rtl/cache.sv tb/tb_cache.sv
+	./obj_dir_cache/Vtb_cache
+
+test_tlb:
+	$(VERILATOR) $(UNIT_FLAGS) --top-module tb_tlb --Mdir obj_dir_tlb rtl/tlb.sv tb/tb_tlb.sv
+	./obj_dir_tlb/Vtb_tlb
 
 all: test
 
@@ -53,4 +65,4 @@ assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
 
 clean:
-	rm -rf $(BUILD_DIR) *.vcd retire_log.txt golden_log.txt
+	rm -rf $(BUILD_DIR) obj_dir_cache obj_dir_tlb *.vcd retire_log.txt golden_log.txt

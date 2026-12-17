@@ -62,6 +62,26 @@ module tb_core;
   logic [31:0] retire_pc;
   assign retire_pc = dut.memwb_pc4_q - 32'd4;
 
+  // ---------------- Phase 3: cache / TLB statistics ----------------
+  function automatic real pct(input int hits, input int misses);
+    if (hits + misses == 0) return 0.0;
+    return 100.0 * real'(hits) / real'(hits + misses);
+  endfunction
+
+  task automatic print_mem_stats();
+    int rh, rm, wh, wm, th, tm;
+    rh = int'(dut.mem_stage_inst.cache_inst.stat_rd_hit);
+    rm = int'(dut.mem_stage_inst.cache_inst.stat_rd_miss);
+    wh = int'(dut.mem_stage_inst.cache_inst.stat_wr_hit);
+    wm = int'(dut.mem_stage_inst.cache_inst.stat_wr_miss);
+    th = int'(dut.mem_stage_inst.tlb_inst.stat_hit);
+    tm = int'(dut.mem_stage_inst.tlb_inst.stat_miss);
+    $display("tb_core: D-cache loads : %0d hits, %0d misses (hit rate %0.1f%%)", rh, rm, pct(rh, rm));
+    $display("tb_core: D-cache stores: %0d hits, %0d misses (hit rate %0.1f%%)", wh, wm, pct(wh, wm));
+    $display("tb_core: D-cache total : hit rate %0.1f%%", pct(rh + wh, rm + wm));
+    $display("tb_core: TLB           : %0d hits, %0d misses (hit rate %0.1f%%)", th, tm, pct(th, tm));
+  endtask
+
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       // Held in reset: no trace logging
@@ -72,6 +92,7 @@ module tb_core;
         $fclose(trace_fd);
         $display("tb_core: EBREAK retired at PC=0x%08h after %0d cycles and %0d instructions (%s)",
                  retire_pc, cycle_count , instr_count , program_hex);
+        print_mem_stats();
         $finish;
       end else if (dut.memwb_ctrl_q.reg_write && (dut.memwb_rd_addr_q != 5'd0)) begin
         $fdisplay(trace_fd, "%08h R %0d %08h",
