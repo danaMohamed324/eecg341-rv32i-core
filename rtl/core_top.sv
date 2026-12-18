@@ -18,6 +18,10 @@ module core_top import rv32i_pkg::*; #(
   logic [31:0] if_pc, if_instr;
   logic        stall_if, stall_id, bubble_ex;
 
+  // Phase 3: asserted by mem_stage while a load/store is still waiting for the
+  // TLB / cache. It freezes the WHOLE pipeline (IF, ID, EX, MEM) until done.
+  logic        mem_stall;
+
   // Phase 2: jump_taken_ex is asserted by EX for JAL/JALR AND for taken
   // branches (static not-taken prediction => taken branch = misprediction).
   // It redirects the PC to jump_target_ex and flushes IF/ID and ID/EX
@@ -48,7 +52,7 @@ module core_top import rv32i_pkg::*; #(
   if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
-      .stall         (stall_if),
+      .stall         (stall_if || mem_stall),
       .pc_sel_jump   (jump_taken_ex),
       .pc_jump_target(jump_target_ex),
       .pred_taken    (pred_taken_if),
@@ -66,6 +70,8 @@ module core_top import rv32i_pkg::*; #(
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013; // NOP
+    end else if (mem_stall) begin
+      // Phase 3: memory stage busy -> hold (jump_taken_ex is also blocked while stalled)
     end else if (jump_taken_ex) begin
       // Flush wrong-path instruction (jump or taken branch)
       ifid_valid_q <= 1'b0;
@@ -119,6 +125,8 @@ module core_top import rv32i_pkg::*; #(
       idex_rs1_addr_q <= 5'd0;
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
+    end else if (mem_stall) begin
+      // Phase 3: memory stage busy -> hold
     end else if (jump_taken_ex || bubble_ex) begin
       // Flush (taken jump/branch) or load-use bubble
       idex_valid_q    <= 1'b0;
@@ -156,7 +164,9 @@ module core_top import rv32i_pkg::*; #(
       idex_pred_target_q <= 32'd0;
     end else begin
       // IF/ID
-      if (jump_taken_ex) begin
+      if (mem_stall) begin
+        // Phase 3: memory stage busy -> hold (same as IF/ID)
+      end else if (jump_taken_ex) begin
         ifid_pred_taken_q  <= 1'b0;
         ifid_pred_target_q <= 32'd0;
       end else if (!stall_id) begin
@@ -164,7 +174,9 @@ module core_top import rv32i_pkg::*; #(
         ifid_pred_target_q <= pred_target_if;
       end
       // ID/EX
-      if (jump_taken_ex || bubble_ex) begin
+      if (mem_stall) begin
+        // Phase 3: memory stage busy -> hold (same as ID/EX)
+      end else if (jump_taken_ex || bubble_ex) begin
         idex_pred_taken_q  <= 1'b0;
         idex_pred_target_q <= 32'd0;
       end else begin
@@ -243,11 +255,14 @@ module core_top import rv32i_pkg::*; #(
 
   assign ex_target_misaligned = ex_redirect && (ex_redirect_target[1:0] != 2'b00);
 
-  assign jump_taken_ex  = ex_trap || ex_redirect;
+  // Phase 3: while an older load/store is stuck in MEM, the instruction in EX
+  // cannot advance, so its redirect/flush must wait until the stall is over.
+  assign jump_taken_ex  = !mem_stall && (ex_trap || ex_redirect);
   assign jump_target_ex = (ex_trap || ex_target_misaligned) ? TRAP_VECTOR : ex_redirect_target;
 
   // Train the predictor with the real outcome (skip misaligned targets)
-  assign bp_update_en     = ex_is_branch && (ex_jump_target[1:0] == 2'b00);
+  // (Phase 3: only once, when the branch really leaves EX, not during a memory stall)
+  assign bp_update_en     = !mem_stall && ex_is_branch && (ex_jump_target[1:0] == 2'b00);
   assign bp_update_pc     = idex_pc_q;
   assign bp_update_taken  = ex_br_taken;
   assign bp_update_target = ex_jump_target;
@@ -265,6 +280,8 @@ module core_top import rv32i_pkg::*; #(
       exmem_store_data_q <= 32'd0;
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
+    end else if (mem_stall) begin
+      // Phase 3: the access in MEM is not finished -> EX/MEM holds
     end else if (ex_trap) begin
       exmem_valid_q      <= 1'b0;
       exmem_ctrl_q       <= '0;
@@ -287,11 +304,13 @@ module core_top import rv32i_pkg::*; #(
 
   mem_stage mem_stage_inst (
       .clk       (clk),
+      .rst_n     (rst_n),
       .valid     (exmem_valid_q),
       .ctrl      (exmem_ctrl_q),
       .alu_result(exmem_alu_result_q),
       .store_data(exmem_store_data_q),
-      .mem_rdata (mem_rdata)
+      .mem_rdata (mem_rdata),
+      .mem_stall (mem_stall)
   );
 
   // ============== MEM/WB register ==============
@@ -301,8 +320,15 @@ module core_top import rv32i_pkg::*; #(
   logic [31:0] memwb_store_addr_q, memwb_store_data_q;
   logic [4:0]  memwb_rd_addr_q;
 
+  // Phase 3: during a memory stall MEM/WB must not retire anything new, but the
+  // instruction that was in WB has to stay visible for forwarding to the (frozen)
+  // instruction in EX. So on a stall we clear memwb_valid_q (nothing retires,
+  // no regfile write) but KEEP the other fields and remember it in memwb_held_q.
+  logic        memwb_held_q;
+
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      memwb_held_q        <= 1'b0;
       memwb_valid_q       <= 1'b0;
       memwb_ctrl_q        <= '0;
       memwb_alu_result_q  <= 32'd0;
@@ -311,7 +337,11 @@ module core_top import rv32i_pkg::*; #(
       memwb_rd_addr_q     <= 5'd0;
       memwb_store_addr_q  <= 32'd0;
       memwb_store_data_q  <= 32'd0;
+    end else if (mem_stall) begin
+      memwb_held_q        <= memwb_held_q || memwb_valid_q;
+      memwb_valid_q       <= 1'b0;
     end else begin
+      memwb_held_q        <= 1'b0;
       memwb_valid_q       <= exmem_valid_q;
       memwb_ctrl_q        <= exmem_ctrl_q;
       memwb_alu_result_q  <= exmem_alu_result_q;
@@ -347,7 +377,7 @@ module core_top import rv32i_pkg::*; #(
       .exmem_rd_addr  (exmem_rd_addr_q),
       .exmem_reg_write(exmem_valid_q && exmem_ctrl_q.reg_write),
       .memwb_rd_addr  (memwb_rd_addr_q),
-      .memwb_reg_write(memwb_valid_q && memwb_ctrl_q.reg_write),
+      .memwb_reg_write((memwb_valid_q || memwb_held_q) && memwb_ctrl_q.reg_write),
       .fwd_a_sel      (fwd_a_sel),
       .fwd_b_sel      (fwd_b_sel),
       .stall_if       (stall_if),
