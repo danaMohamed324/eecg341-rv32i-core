@@ -27,12 +27,32 @@ module core_top import rv32i_pkg::*; #(
   logic        ex_jump_taken;      // raw jump/branch result from ex_stage
   logic [31:0] ex_jump_target;
 
+  // ---- Branch predictor (Member 5) ----
+  logic        pred_taken_if;
+  logic [31:0] pred_target_if;
+  logic        bp_update_en, bp_update_taken;
+  logic [31:0] bp_update_pc, bp_update_target;
+
+  branch_predictor #(.ENTRIES(64), .ENABLE(1'b1)) branch_predictor_inst (
+      .clk          (clk),
+      .rst_n        (rst_n),
+      .fetch_pc     (if_pc),
+      .pred_taken   (pred_taken_if),
+      .pred_target  (pred_target_if),
+      .update_en    (bp_update_en),
+      .update_pc    (bp_update_pc),
+      .update_taken (bp_update_taken),
+      .update_target(bp_update_target)
+  );
+
   if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if),
       .pc_sel_jump   (jump_taken_ex),
       .pc_jump_target(jump_target_ex),
+      .pred_taken    (pred_taken_if),
+      .pred_target   (pred_target_if),
       .pc_out        (if_pc),
       .instr_out     (if_instr)
   );
@@ -123,6 +143,37 @@ module core_top import rv32i_pkg::*; #(
     end
   end
 
+  // ====== Carry the branch prediction down the pipe (Member 5) ======
+  // Same hold/flush conditions as the IF/ID and ID/EX registers above.
+  logic        ifid_pred_taken_q,  idex_pred_taken_q;
+  logic [31:0] ifid_pred_target_q, idex_pred_target_q;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      ifid_pred_taken_q  <= 1'b0;
+      ifid_pred_target_q <= 32'd0;
+      idex_pred_taken_q  <= 1'b0;
+      idex_pred_target_q <= 32'd0;
+    end else begin
+      // IF/ID
+      if (jump_taken_ex) begin
+        ifid_pred_taken_q  <= 1'b0;
+        ifid_pred_target_q <= 32'd0;
+      end else if (!stall_id) begin
+        ifid_pred_taken_q  <= pred_taken_if;
+        ifid_pred_target_q <= pred_target_if;
+      end
+      // ID/EX
+      if (jump_taken_ex || bubble_ex) begin
+        idex_pred_taken_q  <= 1'b0;
+        idex_pred_target_q <= 32'd0;
+      end else begin
+        idex_pred_taken_q  <= ifid_pred_taken_q;
+        idex_pred_target_q <= ifid_pred_target_q;
+      end
+    end
+  end
+
   // ================= EX =================
   logic [31:0] ex_alu_result, ex_store_data;
   logic [1:0]  fwd_a_sel, fwd_b_sel;
@@ -170,10 +221,36 @@ module core_top import rv32i_pkg::*; #(
 
   // Taken jump/branch to a non-4-byte-aligned target: the jump itself retires
   // (link register written), the exception is raised on the fetch of the target.
-  assign ex_target_misaligned = idex_valid_q && ex_jump_taken && (ex_jump_target[1:0] != 2'b00);
+  // ---- Branch prediction check (Member 5) ----
+  // For a branch, ex_jump_taken is the REAL outcome and ex_jump_target is PC+imm.
+  // Compare them with what IF guessed. Only a wrong guess redirects.
+  logic        ex_is_branch, ex_br_taken, ex_br_mispredict, ex_redirect;
+  logic [31:0] ex_redirect_target;
 
-  assign jump_taken_ex  = ex_trap || (idex_valid_q && ex_jump_taken);
-  assign jump_target_ex = (ex_trap || ex_target_misaligned) ? TRAP_VECTOR : ex_jump_target;
+  assign ex_is_branch = idex_valid_q && idex_ctrl_q.is_branch;
+  assign ex_br_taken  = ex_is_branch && ex_jump_taken;
+
+  assign ex_br_mispredict = ex_is_branch &&
+                            ((ex_br_taken != idex_pred_taken_q) ||
+                             (ex_br_taken && (ex_jump_target != idex_pred_target_q)));
+
+  // JAL/JALR always redirect (never predicted). A branch redirects only when mispredicted.
+  assign ex_redirect = idex_valid_q && (idex_ctrl_q.is_jump || ex_br_mispredict);
+
+  // Guessed taken but really not taken -> go back to PC+4
+  assign ex_redirect_target = (ex_is_branch && !ex_br_taken) ? (idex_pc_q + 32'd4)
+                                                              : ex_jump_target;
+
+  assign ex_target_misaligned = ex_redirect && (ex_redirect_target[1:0] != 2'b00);
+
+  assign jump_taken_ex  = ex_trap || ex_redirect;
+  assign jump_target_ex = (ex_trap || ex_target_misaligned) ? TRAP_VECTOR : ex_redirect_target;
+
+  // Train the predictor with the real outcome (skip misaligned targets)
+  assign bp_update_en     = ex_is_branch && (ex_jump_target[1:0] == 2'b00);
+  assign bp_update_pc     = idex_pc_q;
+  assign bp_update_taken  = ex_br_taken;
+  assign bp_update_target = ex_jump_target;
 
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
