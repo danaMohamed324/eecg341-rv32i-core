@@ -1,3 +1,4 @@
+
 // ============================================================
 // core_top.sv — 5-stage in-order RV32I pipeline top level.
 //
@@ -13,15 +14,15 @@ module core_top import rv32i_pkg::*; #(
     input logic clk,
     input logic rst_n
 );
-
+ 
   // ================= IF =================
   logic [31:0] if_pc, if_instr;
   logic        stall_if, stall_id, bubble_ex;
-
+ 
   // Phase 3: asserted by mem_stage while a load/store is still waiting for the
   // TLB / cache. It freezes the WHOLE pipeline (IF, ID, EX, MEM) until done.
   logic        mem_stall;
-
+ 
   // Phase 2: jump_taken_ex is asserted by EX for JAL/JALR AND for taken
   // branches (static not-taken prediction => taken branch = misprediction).
   // It redirects the PC to jump_target_ex and flushes IF/ID and ID/EX
@@ -30,13 +31,13 @@ module core_top import rv32i_pkg::*; #(
   logic [31:0] jump_target_ex;
   logic        ex_jump_taken;      // raw jump/branch result from ex_stage
   logic [31:0] ex_jump_target;
-
+ 
   // ---- Branch predictor (Member 5) ----
   logic        pred_taken_if;
   logic [31:0] pred_target_if;
   logic        bp_update_en, bp_update_taken;
   logic [31:0] bp_update_pc, bp_update_target;
-
+ 
   branch_predictor #(.ENTRIES(64), .ENABLE(1'b1)) branch_predictor_inst (
       .clk          (clk),
       .rst_n        (rst_n),
@@ -48,7 +49,7 @@ module core_top import rv32i_pkg::*; #(
       .update_taken (bp_update_taken),
       .update_target(bp_update_target)
   );
-
+ 
   if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
@@ -60,11 +61,11 @@ module core_top import rv32i_pkg::*; #(
       .pc_out        (if_pc),
       .instr_out     (if_instr)
   );
-
+ 
   // ============== IF/ID register ==============
   logic        ifid_valid_q;
   logic [31:0] ifid_pc_q, ifid_instr_q;
-
+ 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       ifid_valid_q <= 1'b0;
@@ -83,16 +84,16 @@ module core_top import rv32i_pkg::*; #(
       ifid_instr_q <= if_instr;
     end
   end
-
+ 
   // ================= ID =================
   logic [4:0]  id_rs1_addr, id_rs2_addr, id_rd_addr;
   logic [31:0] id_rs1_data, id_rs2_data, id_imm;
   ctrl_t       id_ctrl;
-
+ 
   logic [4:0]  wb_rd_addr;
   logic [31:0] wb_rd_data;
   logic        wb_rd_we;
-
+ 
   id_stage id_stage_inst (
       .clk       (clk),
       .instr     (ifid_instr_q),
@@ -107,13 +108,13 @@ module core_top import rv32i_pkg::*; #(
       .imm       (id_imm),
       .ctrl      (id_ctrl)
   );
-
+ 
   // ============== ID/EX register ==============
   logic        idex_valid_q;
   logic [31:0] idex_pc_q, idex_rs1_q, idex_rs2_q, idex_imm_q;
   logic [4:0]  idex_rs1_addr_q, idex_rs2_addr_q, idex_rd_addr_q;
   ctrl_t       idex_ctrl_q;
-
+ 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       idex_valid_q    <= 1'b0;
@@ -150,12 +151,12 @@ module core_top import rv32i_pkg::*; #(
       idex_rd_addr_q  <= id_rd_addr;
     end
   end
-
+ 
   // ====== Carry the branch prediction down the pipe (Member 5) ======
   // Same hold/flush conditions as the IF/ID and ID/EX registers above.
   logic        ifid_pred_taken_q,  idex_pred_taken_q;
   logic [31:0] ifid_pred_target_q, idex_pred_target_q;
-
+ 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       ifid_pred_taken_q  <= 1'b0;
@@ -185,16 +186,16 @@ module core_top import rv32i_pkg::*; #(
       end
     end
   end
-
+ 
   // ================= EX =================
   logic [31:0] ex_alu_result, ex_store_data;
   logic [1:0]  fwd_a_sel, fwd_b_sel;
   logic [31:0] exmem_alu_result_q, exmem_pc4_q, exmem_fwd_data, memwb_wb_data_q;
   ctrl_t       exmem_ctrl_q;
-
+ 
   // Forward PC+4 for JAL/JALR, otherwise ALU result
   assign exmem_fwd_data = (exmem_ctrl_q.wb_sel == WB_PC4) ? exmem_pc4_q : exmem_alu_result_q;
-
+ 
   ex_stage ex_stage_inst (
       .ctrl          (idex_ctrl_q),
       .pc            (idex_pc_q),
@@ -210,13 +211,13 @@ module core_top import rv32i_pkg::*; #(
       .jump_target   (ex_jump_target),
       .jump_taken    (ex_jump_taken)
   );
-
+ 
   // ================= Precise exceptions (detected in EX) =================
   // Older instructions (in MEM/WB) finish normally; the faulting instruction
   // is turned into a bubble before EX/MEM (no reg write, no store); younger
   // instructions (IF/ID, ID/EX) are flushed through jump_taken_ex.
   logic ex_mem_misaligned, ex_trap, ex_target_misaligned;
-
+ 
   always_comb begin
     unique case (idex_ctrl_q.mem_size)
       2'b01:   ex_mem_misaligned =  ex_alu_result[0];
@@ -226,11 +227,11 @@ module core_top import rv32i_pkg::*; #(
     ex_mem_misaligned = ex_mem_misaligned &&
                         (idex_ctrl_q.mem_read || idex_ctrl_q.mem_write);
   end
-
+ 
   // ECALL, illegal instruction, misaligned load/store -> faulting instr is squashed
   assign ex_trap = idex_valid_q &&
                    (idex_ctrl_q.is_ecall || idex_ctrl_q.illegal || ex_mem_misaligned);
-
+ 
   // Taken jump/branch to a non-4-byte-aligned target: the jump itself retires
   // (link register written), the exception is raised on the fetch of the target.
   // ---- Branch prediction check (Member 5) ----
@@ -238,40 +239,40 @@ module core_top import rv32i_pkg::*; #(
   // Compare them with what IF guessed. Only a wrong guess redirects.
   logic        ex_is_branch, ex_br_taken, ex_br_mispredict, ex_redirect;
   logic [31:0] ex_redirect_target;
-
+ 
   assign ex_is_branch = idex_valid_q && idex_ctrl_q.is_branch;
   assign ex_br_taken  = ex_is_branch && ex_jump_taken;
-
+ 
   assign ex_br_mispredict = ex_is_branch &&
                             ((ex_br_taken != idex_pred_taken_q) ||
                              (ex_br_taken && (ex_jump_target != idex_pred_target_q)));
-
+ 
   // JAL/JALR always redirect (never predicted). A branch redirects only when mispredicted.
   assign ex_redirect = idex_valid_q && (idex_ctrl_q.is_jump || ex_br_mispredict);
-
+ 
   // Guessed taken but really not taken -> go back to PC+4
   assign ex_redirect_target = (ex_is_branch && !ex_br_taken) ? (idex_pc_q + 32'd4)
                                                               : ex_jump_target;
-
+ 
   assign ex_target_misaligned = ex_redirect && (ex_redirect_target[1:0] != 2'b00);
-
+ 
   // Phase 3: while an older load/store is stuck in MEM, the instruction in EX
   // cannot advance, so its redirect/flush must wait until the stall is over.
   assign jump_taken_ex  = !mem_stall && (ex_trap || ex_redirect);
   assign jump_target_ex = (ex_trap || ex_target_misaligned) ? TRAP_VECTOR : ex_redirect_target;
-
+ 
   // Train the predictor with the real outcome (skip misaligned targets)
   // (Phase 3: only once, when the branch really leaves EX, not during a memory stall)
   assign bp_update_en     = !mem_stall && ex_is_branch && (ex_jump_target[1:0] == 2'b00);
   assign bp_update_pc     = idex_pc_q;
   assign bp_update_taken  = ex_br_taken;
   assign bp_update_target = ex_jump_target;
-
+ 
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
   logic [4:0]  exmem_rd_addr_q;
-
+ 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       exmem_valid_q      <= 1'b0;
@@ -298,10 +299,10 @@ module core_top import rv32i_pkg::*; #(
       exmem_rd_addr_q    <= idex_rd_addr_q;
     end
   end
-
+ 
   // ================= MEM =================
   logic [31:0] mem_rdata;
-
+ 
   mem_stage mem_stage_inst (
       .clk       (clk),
       .rst_n     (rst_n),
@@ -312,20 +313,20 @@ module core_top import rv32i_pkg::*; #(
       .mem_rdata (mem_rdata),
       .mem_stall (mem_stall)
   );
-
+ 
   // ============== MEM/WB register ==============
   logic        memwb_valid_q;
   ctrl_t       memwb_ctrl_q;
   logic [31:0] memwb_alu_result_q, memwb_mem_rdata_q, memwb_pc4_q;
   logic [31:0] memwb_store_addr_q, memwb_store_data_q;
   logic [4:0]  memwb_rd_addr_q;
-
+ 
   // Phase 3: during a memory stall MEM/WB must not retire anything new, but the
   // instruction that was in WB has to stay visible for forwarding to the (frozen)
   // instruction in EX. So on a stall we clear memwb_valid_q (nothing retires,
   // no regfile write) but KEEP the other fields and remember it in memwb_held_q.
   logic        memwb_held_q;
-
+ 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       memwb_held_q        <= 1'b0;
@@ -352,7 +353,7 @@ module core_top import rv32i_pkg::*; #(
       memwb_store_data_q  <= exmem_store_data_q;
     end
   end
-
+ 
   // ================= WB =================
   wb_stage wb_stage_inst (
       .ctrl      (memwb_ctrl_q),
@@ -361,11 +362,11 @@ module core_top import rv32i_pkg::*; #(
       .pc_plus4  (memwb_pc4_q),
       .wb_data   (memwb_wb_data_q)
   );
-
+ 
   assign wb_rd_addr = memwb_rd_addr_q;
   assign wb_rd_data = memwb_wb_data_q;
   assign wb_rd_we   = memwb_valid_q && memwb_ctrl_q.reg_write;
-
+ 
   // ================= Hazard Unit =================
   hazard_unit hazard_unit_inst (
       .id_rs1_addr    (id_rs1_addr),
@@ -384,5 +385,112 @@ module core_top import rv32i_pkg::*; #(
       .stall_id       (stall_id),
       .bubble_ex      (bubble_ex)
   );
-
+ 
+  // ============================================================
+  // BONUS: pipeline invariant assertions  (Verilator --assert)
+  //
+  // Immediate assertions evaluated every clock after reset.
+  // A violated assertion prints the message and stops the simulation
+  // with a non-zero exit code, so run_test.py reports a failure.
+  // Wrapped in `ifndef SYNTHESIS: they are checks only, no hardware.
+  // ============================================================
+`ifndef SYNTHESIS
+  // ---- one-cycle history used by the "next cycle" checks ----
+  logic        chk_flush_q;      // a redirect/flush happened last cycle
+  logic        chk_trap_q;       // a trap redirect (any cause) happened last cycle
+  logic        chk_extrap_q;     // ...caused by a fault INSIDE EX (ecall/illegal/misaligned mem)
+  logic        chk_stall_q;      // mem_stall was high last cycle
+  logic        chk_retire_q;     // something retired last cycle
+  logic [31:0] chk_retire_pc4_q; // MEM/WB pc+4 of that retirement
+  logic [31:0] chk_if_pc_q, chk_ifid_pc_q, chk_idex_pc_q, chk_exmem_alu_q;
+ 
+  // Reconstructed "who matches" conditions (independent of hazard_unit)
+  logic exmem_match_a, exmem_match_b, memwb_match_a, memwb_match_b;
+  assign exmem_match_a = exmem_valid_q && exmem_ctrl_q.reg_write &&
+                         (exmem_rd_addr_q != 5'd0) && (exmem_rd_addr_q == idex_rs1_addr_q);
+  assign exmem_match_b = exmem_valid_q && exmem_ctrl_q.reg_write &&
+                         (exmem_rd_addr_q != 5'd0) && (exmem_rd_addr_q == idex_rs2_addr_q);
+  assign memwb_match_a = (memwb_valid_q || memwb_held_q) && memwb_ctrl_q.reg_write &&
+                         (memwb_rd_addr_q != 5'd0) && (memwb_rd_addr_q == idex_rs1_addr_q);
+  assign memwb_match_b = (memwb_valid_q || memwb_held_q) && memwb_ctrl_q.reg_write &&
+                         (memwb_rd_addr_q != 5'd0) && (memwb_rd_addr_q == idex_rs2_addr_q);
+ 
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      chk_flush_q <= 1'b0; chk_trap_q <= 1'b0; chk_extrap_q <= 1'b0; chk_stall_q <= 1'b0; chk_retire_q <= 1'b0;
+      chk_retire_pc4_q <= 32'd0; chk_if_pc_q <= 32'd0; chk_ifid_pc_q <= 32'd0;
+      chk_idex_pc_q <= 32'd0; chk_exmem_alu_q <= 32'd0;
+    end else begin
+      // ---- A1: no instruction retires twice in a row ----
+      a1_no_double_retire: assert (!(memwb_valid_q && chk_retire_q &&
+                                     memwb_pc4_q == chk_retire_pc4_q))
+        else $error("A1: same instruction retired twice (pc+4=%08h)", memwb_pc4_q);
+ 
+      // ---- A2: a squashed (invalid) slot is an inert bubble ----
+      a2_idex_bubble_inert: assert (idex_valid_q || idex_ctrl_q == '0)
+        else $error("A2: invalid ID/EX slot still carries control signals");
+      a2_exmem_bubble_inert: assert (exmem_valid_q || exmem_ctrl_q == '0)
+        else $error("A2: invalid EX/MEM slot still carries control signals");
+ 
+      // ---- A3: forwarding only from a real, writing, non-x0 producer ----
+      a3_fwd_a_exmem: assert (fwd_a_sel != 2'b01 || exmem_match_a)
+        else $error("A3: rs1 forwarded from EX/MEM but no valid producer there");
+      a3_fwd_a_memwb: assert (fwd_a_sel != 2'b10 || memwb_match_a)
+        else $error("A3: rs1 forwarded from MEM/WB but no valid producer there");
+      a3_fwd_b_exmem: assert (fwd_b_sel != 2'b01 || exmem_match_b)
+        else $error("A3: rs2 forwarded from EX/MEM but no valid producer there");
+      a3_fwd_b_memwb: assert (fwd_b_sel != 2'b10 || memwb_match_b)
+        else $error("A3: rs2 forwarded from MEM/WB but no valid producer there");
+      // newest value wins: if EX/MEM matches, it must be the one selected
+      a3_newest_wins_a: assert (!exmem_match_a || fwd_a_sel == 2'b01)
+        else $error("A3: older MEM/WB value chosen over newer EX/MEM value (rs1)");
+      a3_newest_wins_b: assert (!exmem_match_b || fwd_b_sel == 2'b01)
+        else $error("A3: older MEM/WB value chosen over newer EX/MEM value (rs2)");
+ 
+      // ---- A4: a trap redirects the PC to the handler in exactly 1 cycle ----
+      a4_trap_redirect_bounded: assert (!chk_trap_q || if_pc == TRAP_VECTOR)
+        else $error("A4: PC is %08h one cycle after a trap, expected handler %08h",
+                    if_pc, TRAP_VECTOR);
+ 
+      // ---- A5: the faulting instruction never reaches MEM (precise exception) ----
+      // (A jump/branch to a misaligned target is different: the jump itself retires,
+      //  the trap is taken when the target is fetched, so it is excluded here.)
+      a5_trap_squashes_fault: assert (!chk_extrap_q || (!exmem_valid_q &&
+                                      !exmem_ctrl_q.reg_write && !exmem_ctrl_q.mem_write))
+        else $error("A5: faulting instruction advanced into EX/MEM");
+ 
+      // ---- A6: every redirect flushes IF/ID and ID/EX ----
+      a6_redirect_flushes: assert (!chk_flush_q || (!ifid_valid_q && !idex_valid_q))
+        else $error("A6: wrong-path instruction survived a redirect");
+ 
+      // ---- A7: a memory stall freezes the whole pipeline and retires nothing ----
+      a7_stall_freezes: assert (!chk_stall_q ||
+                                (if_pc == chk_if_pc_q && ifid_pc_q == chk_ifid_pc_q &&
+                                 idex_pc_q == chk_idex_pc_q &&
+                                 exmem_alu_result_q == chk_exmem_alu_q && !memwb_valid_q))
+        else $error("A7: pipeline moved or retired during a memory stall");
+ 
+      // ---- A8: the fetch PC is always word aligned ----
+      a8_pc_aligned: assert (if_pc[1:0] == 2'b00)
+        else $error("A8: misaligned fetch PC %08h", if_pc);
+ 
+      // ---- A9: a load-use bubble needs a real load in EX ----
+      a9_bubble_needs_load: assert (!bubble_ex || (idex_valid_q && idex_ctrl_q.mem_read))
+        else $error("A9: load-use bubble without a load in EX");
+ 
+      // ---- update history ----
+      chk_flush_q      <= jump_taken_ex;
+      chk_trap_q       <= jump_taken_ex && (ex_trap || ex_target_misaligned);
+      chk_extrap_q     <= jump_taken_ex && ex_trap;
+      chk_stall_q      <= mem_stall;
+      chk_retire_q     <= memwb_valid_q;
+      chk_retire_pc4_q <= memwb_pc4_q;
+      chk_if_pc_q      <= if_pc;
+      chk_ifid_pc_q    <= ifid_pc_q;
+      chk_idex_pc_q    <= idex_pc_q;
+      chk_exmem_alu_q  <= exmem_alu_result_q;
+    end
+  end
+`endif
+ 
 endmodule : core_top
