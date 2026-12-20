@@ -1,0 +1,45 @@
+[*]
+[*] GTKWave Analyzer v3.3.126 (w)1999-2026 BSI
+[*] Fri Dec 11 17:22:04 2026
+[*]
+[dumpfile] "/home/nancy_salah/eecg341-rv32i-core/dump.vcd"
+[dumpfile_mtime] "Fri Dec 11 17:15:05 2026"
+[dumpfile_size] 65942
+[savefile] "/home/nancy_salah/eecg341-rv32i-core/branch_waves.gtkw"
+[timestart] 3720
+[size] 1920 973
+[pos] -27 -24
+*-13.156022 18150 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[treeopen] tb_core.
+[treeopen] tb_core.dut.
+[sst_width] 297
+[signals_width] 294
+[sst_expanded] 1
+[sst_vpaned_height] 287
+@28
+tb_core.dut.clk
+@22
+tb_core.dut.if_pc[31:0]
+tb_core.dut.ifid_instr_q[31:0]
+@28
+tb_core.dut.ifid_valid_q
+@22
+tb_core.dut.idex_pc_q[31:0]
+@28
+tb_core.dut.idex_valid_q
+tb_core.dut.jump_taken_ex
+@22
+tb_core.dut.jump_target_ex[31:0]
+@28
+tb_core.dut.ex_stage_inst.branch_cond
+tb_core.dut.ex_stage_inst.branch_taken
+@22
+tb_core.dut.ex_stage_inst.rs1_fwd[31:0]
+tb_core.dut.ex_stage_inst.rs2_fwd[31:0]
+@28
+tb_core.dut.ex_stage_inst.fwd_a_sel[1:0]
+tb_core.dut.ex_stage_inst.fwd_b_sel[1:0]
+@22
+tb_core.dut.id_stage_inst.imm_b[31:0]
+[pattern_trace] 1
+[pattern_trace] 0
